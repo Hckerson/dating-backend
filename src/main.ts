@@ -1,48 +1,82 @@
-import { AppModule } from './app.module';
+import { stopTracing } from './instrument';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { SwaggerModule } from '@nestjs/swagger';
-import { Logger, ValidationPipe } from '@nestjs/common';
-import { API_PREFIX, DOCS_PATH, swaggerConfig } from './openapi';
-import { HttpExceptionFilter } from './common/filters/http-exception.filter';
-import { ResponseInterceptor } from './common/interceptors/response.interceptor';
+import { Logger as NestLogger } from '@nestjs/common';
+import { Logger as PinoLogger } from 'nestjs-pino';
+import { AppModule } from './app.module';
+import { configureApp } from './app.setup';
+import {
+    API_PREFIX,
+    DOCS_PATH,
+    documentOptions,
+    swaggerConfig,
+} from './openapi';
+import { METRICS_PATH, READY_PATH } from '@common/enums/observability';
+import {
+    closeServer,
+    createAdminServer,
+    listenServer,
+} from '@common/observability/admin-server';
+import { MetricsService } from '@common/observability/metrics.service';
+import { ReadinessService } from '@common/observability/readiness.service';
 
-const logger = new Logger('Bootstrap');
+const bootstrapLogger = new NestLogger('Bootstrap');
 
 async function bootstrap() {
-    const app = await NestFactory.create(AppModule);
+    const app = await NestFactory.create(AppModule, { bufferLogs: true });
+    const logger = app.get(PinoLogger);
+    app.useLogger(logger);
+
     const config = app.get(ConfigService);
+    configureApp(app);
 
-    app.setGlobalPrefix(API_PREFIX);
-
-    app.enableCors({
-        origin: config.getOrThrow<string>('FRONTEND_URL'),
-        credentials: true,
-    });
-
-    app.useGlobalPipes(
-        new ValidationPipe({
-            whitelist: true,
-            transform: true,
-            forbidNonWhitelisted: true,
-        }),
+    const document = SwaggerModule.createDocument(
+        app,
+        swaggerConfig,
+        documentOptions,
     );
-
-    app.useGlobalFilters(new HttpExceptionFilter());
-    app.useGlobalInterceptors(new ResponseInterceptor());
-
-    const document = SwaggerModule.createDocument(app, swaggerConfig);
     SwaggerModule.setup(DOCS_PATH, app, document);
 
     const port = config.getOrThrow<number>('PORT');
+    const adminPort = config.getOrThrow<number>('ADMIN_PORT');
+
+    const adminServer = createAdminServer(
+        app.get(MetricsService),
+        app.get(ReadinessService),
+    );
+    await listenServer(adminServer, adminPort);
     await app.listen(port);
 
+    let shuttingDown = false;
+    const shutdown = (signal: string) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        logger.log(`Received ${signal}, shutting down gracefully`, 'Bootstrap');
+        void Promise.allSettled([
+            app.close(),
+            closeServer(adminServer),
+            stopTracing(),
+        ]).finally(() => process.exit(0));
+    };
+
+    process.once('SIGINT', () => shutdown('SIGINT'));
+    process.once('SIGTERM', () => shutdown('SIGTERM'));
+
     const url = await app.getUrl();
-    logger.log(`API running on ${url}/${API_PREFIX}`);
-    logger.log(`Swagger docs at ${url}/${DOCS_PATH}`);
+    logger.log(`API running on ${url}/${API_PREFIX}`, 'Bootstrap');
+    logger.log(`Swagger docs at ${url}/${DOCS_PATH}`, 'Bootstrap');
+    logger.log(
+        `Metrics at http://localhost:${adminPort}${METRICS_PATH}`,
+        'Bootstrap',
+    );
+    logger.log(
+        `Readiness at http://localhost:${adminPort}${READY_PATH}`,
+        'Bootstrap',
+    );
 }
 
 void bootstrap().catch((err: unknown) => {
-    logger.error('Failed to start application', err);
-    process.exit(1);
+    bootstrapLogger.error('Failed to start application', err);
+    void stopTracing().finally(() => process.exit(1));
 });

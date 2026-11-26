@@ -1,9 +1,10 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { NestFactory } from '@nestjs/core';
 import { SwaggerModule } from '@nestjs/swagger';
-import { API_PREFIX, swaggerConfig } from './openapi';
+import { API_PREFIX, documentOptions, swaggerConfig } from './openapi';
 
 const OUTPUT_PATH = 'openapi.json';
+const CHECK_MODE = process.argv.includes('--check');
 
 const PREVIEW_PLACEHOLDER = 'contract-preview';
 
@@ -31,11 +32,30 @@ async function emit() {
 
     app.setGlobalPrefix(API_PREFIX);
 
-    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    const document = SwaggerModule.createDocument(
+        app,
+        swaggerConfig,
+        documentOptions,
+    );
 
-    writeFileSync(OUTPUT_PATH, `${JSON.stringify(document, null, 4)}\n`);
+    const rendered = `${JSON.stringify(document, null, 4)}\n`;
     await app.close();
 
+    if (CHECK_MODE) {
+        const current = existsSync(OUTPUT_PATH)
+            ? readFileSync(OUTPUT_PATH, 'utf8')
+            : '';
+        if (current !== rendered) {
+            process.stderr.write(
+                `${OUTPUT_PATH} is out of date — run pnpm openapi and commit the result\n`,
+            );
+            process.exit(1);
+        }
+        process.stdout.write(`${OUTPUT_PATH}: up to date\n`);
+        return;
+    }
+
+    writeFileSync(OUTPUT_PATH, rendered);
     process.stdout.write(
         `${OUTPUT_PATH}: ${Object.keys(document.paths).length} paths, ${Object.keys(document.components?.schemas ?? {}).length} schemas\n`,
     );

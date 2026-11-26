@@ -1,4 +1,5 @@
-import { DocumentBuilder } from '@nestjs/swagger';
+import { DocumentBuilder, SwaggerDocumentOptions } from '@nestjs/swagger';
+import { ApiErrorDto } from '@common/dto';
 
 export const API_PREFIX = 'api';
 
@@ -10,3 +11,7 @@ export const swaggerConfig = new DocumentBuilder()
     .setVersion('1.0')
     .addBearerAuth()
     .build();
+
+export const documentOptions: SwaggerDocumentOptions = {
+    extraModels: [ApiErrorDto],
+};

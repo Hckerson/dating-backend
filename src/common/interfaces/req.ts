@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import type { AuthUser } from '@core/auth/types/auth.types';
+import type { AuthUser } from '@common/security';
 
 export interface RequestWithUser extends Request {
     user: AuthUser;

@@ -8,10 +8,12 @@ import {
 import { Prisma } from 'generated/prisma/client';
 import { UserRole } from 'generated/prisma/enums';
 import { UserRepo } from '@common/repos/user.repo';
+import { CacheService } from '@common/cache/cache.service';
+import { STATS_CACHE_VERSION_KEY } from '@common/enums/cache';
 import { RepoError } from '@common/errors/repo.error';
 import { RECORD_NOT_FOUND, UNIQUE_VIOLATION } from '@common/enums/prisma';
-import { PasswordUtil } from '@core/auth/utils/password.util';
-import type { AuthUser } from '@core/auth/types/auth.types';
+import { PasswordUtil } from '@lib/password';
+import type { AuthUser } from '@common/security';
 import { UsersService } from './users.service';
 
 const DTO = {
@@ -36,9 +38,16 @@ const ADMIN: AuthUser = {
 
 type RepoMock = Partial<Record<keyof UserRepo, jest.Mock>>;
 
-const serviceWith = async (repo: RepoMock) => {
+const serviceWith = async (
+    repo: RepoMock,
+    incr = jest.fn().mockResolvedValue(1),
+) => {
     const moduleRef = await Test.createTestingModule({
-        providers: [UsersService, { provide: UserRepo, useValue: repo }],
+        providers: [
+            UsersService,
+            { provide: UserRepo, useValue: repo },
+            { provide: CacheService, useValue: { incr } },
+        ],
     }).compile();
     return moduleRef.get(UsersService);
 };
@@ -92,6 +101,23 @@ describe('UsersService.create', () => {
         await expect(
             PasswordUtil.compare(DTO.password, data.passwordHash ?? ''),
         ).resolves.toBe(true);
+    });
+});
+
+describe('UsersService.findAll', () => {
+    it('asks the repo for exactly the requested page, in a stable order', async () => {
+        const findMany = jest.fn().mockResolvedValue([]);
+        const service = await serviceWith({ findMany });
+
+        await service.findAll({ limit: 5, offset: 10 });
+
+        expect(findMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                take: 5,
+                skip: 10,
+                orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            }),
+        );
     });
 });
 
@@ -205,5 +231,17 @@ describe('UsersService.remove', () => {
         await expect(service.remove('usr_2')).rejects.toBeInstanceOf(
             NotFoundException,
         );
+    });
+
+    it('invalidates the stats cache version after deleting a user', async () => {
+        const incr = jest.fn().mockResolvedValue(1);
+        const service = await serviceWith(
+            { delete: jest.fn().mockResolvedValue({ id: 'usr_2' }) },
+            incr,
+        );
+
+        await service.remove('usr_2');
+
+        expect(incr).toHaveBeenCalledWith(STATS_CACHE_VERSION_KEY);
     });
 });

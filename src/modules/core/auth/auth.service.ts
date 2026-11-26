@@ -1,8 +1,9 @@
 import { JwtService } from '@nestjs/jwt';
 import { UserRole } from 'generated/prisma/client';
-import { PasswordUtil } from './utils/password.util';
+import { PasswordUtil } from '@lib/password';
+import type { JwtPayload } from '@common/security';
 import { UsersService } from '@core/users/users.service';
-import type { AuthResponse, JwtPayload } from './types/auth.types';
+import type { AuthResponse } from './types/auth.types';
 import { LoginDto, RegisterDto } from './dto';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 

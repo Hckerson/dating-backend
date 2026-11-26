@@ -1,11 +1,16 @@
 import { UsersService } from './users.service';
 import { UserRole } from 'generated/prisma/enums';
 import { CreateUserDto, UpdateUserDto, UserResponseDto } from './dto';
-import { RolesGuard } from '@core/auth/guards/roles.guard';
-import { Roles } from '@core/auth/decorators/roles.decorator';
-import { CurrentUser } from '@core/auth/decorators/current-user.decorator';
-import { JwtAuthGuard } from '@core/auth/guards/jwt-auth.guard';
+import {
+    CurrentUser,
+    JwtAuthGuard,
+    Roles,
+    RolesGuard,
+    type AuthUser,
+} from '@common/security';
 import { ApiEnvelope } from '@common/decorators/api-envelope.decorator';
+import { PageQueryDto } from '@common/dto';
+import { uuidPipe } from '@common/pipes/uuid.pipe';
 import {
     ADMIN_ONLY_FIELDS,
     OWN_PROFILE_ONLY,
@@ -16,9 +21,9 @@ import {
     ApiTags,
     ApiOperation,
     ApiBearerAuth,
+    ApiParam,
     ApiResponse,
 } from '@nestjs/swagger';
-import type { AuthUser } from '@core/auth/types/auth.types';
 
 import {
     Controller,
@@ -28,6 +33,7 @@ import {
     Patch,
     Param,
     Delete,
+    Query,
     UseGuards,
 } from '@nestjs/common';
 
@@ -52,8 +58,8 @@ export class UsersController {
     @UseGuards(JwtAuthGuard, RolesGuard)
     @ApiOperation({ summary: 'Get all users (Admin only)' })
     @ApiEnvelope(UserResponseDto, { isArray: true })
-    findAll() {
-        return this.usersService.findAll();
+    findAll(@Query() page: PageQueryDto) {
+        return this.usersService.findAll(page);
     }
 
     @Get('me')
@@ -68,15 +74,17 @@ export class UsersController {
     @Get(':id')
     @UseGuards(JwtAuthGuard)
     @ApiOperation({ summary: 'Get user by ID' })
+    @ApiParam({ name: 'id', format: 'uuid' })
     @ApiEnvelope(UserResponseDto)
     @ApiResponse({ status: 404, description: USER_NOT_FOUND })
-    findOne(@Param('id') id: string) {
+    findOne(@Param('id', uuidPipe) id: string) {
         return this.usersService.findOne(id);
     }
 
     @Patch(':id')
     @UseGuards(JwtAuthGuard)
     @ApiOperation({ summary: 'Update user profile' })
+    @ApiParam({ name: 'id', format: 'uuid' })
     @ApiEnvelope(UserResponseDto)
     @ApiResponse({
         status: 403,
@@ -86,7 +94,7 @@ export class UsersController {
     @ApiResponse({ status: 409, description: USER_EXISTS })
     update(
         @CurrentUser() user: AuthUser,
-        @Param('id') id: string,
+        @Param('id', uuidPipe) id: string,
         @Body() updateUserDto: UpdateUserDto,
     ) {
         return this.usersService.update(user, id, updateUserDto);
@@ -96,9 +104,10 @@ export class UsersController {
     @Roles(UserRole.ADMIN)
     @UseGuards(JwtAuthGuard, RolesGuard)
     @ApiOperation({ summary: 'Delete user (Admin only)' })
+    @ApiParam({ name: 'id', format: 'uuid' })
     @ApiEnvelope(UserResponseDto)
     @ApiResponse({ status: 404, description: USER_NOT_FOUND })
-    remove(@Param('id') id: string) {
+    remove(@Param('id', uuidPipe) id: string) {
         return this.usersService.remove(id);
     }
 }

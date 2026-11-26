@@ -5,7 +5,10 @@ import {
     NotFoundException,
 } from '@nestjs/common';
 import { UserRepo } from '@common/repos/user.repo';
+import { CacheService } from '@common/cache/cache.service';
+import { STATS_CACHE_VERSION_KEY } from '@common/enums/cache';
 import { RepoError } from '@common/errors/repo.error';
+import { PageQueryDto } from '@common/dto';
 import {
     ADMIN_ONLY_FIELDS,
     OWN_PROFILE_ONLY,
@@ -15,8 +18,8 @@ import {
 import { RECORD_NOT_FOUND, UNIQUE_VIOLATION } from '@common/enums/prisma';
 import { User } from 'generated/prisma/client';
 import { UserRole } from 'generated/prisma/enums';
-import type { AuthUser } from '@core/auth/types/auth.types';
-import { PasswordUtil } from '@core/auth/utils/password.util';
+import type { AuthUser } from '@common/security';
+import { PasswordUtil } from '@lib/password';
 import { CreateUserDto, UpdateUserDto, UserResponse, userSelect } from './dto';
 
 const translateRepoError = (error: unknown): never => {
@@ -31,18 +34,28 @@ const translateRepoError = (error: unknown): never => {
 
 @Injectable()
 export class UsersService {
-    constructor(private userRepo: UserRepo) {}
+    constructor(
+        private readonly userRepo: UserRepo,
+        private readonly cache: CacheService,
+    ) {}
 
     async create(dto: CreateUserDto): Promise<UserResponse> {
         const { password, ...rest } = dto;
         const passwordHash = await PasswordUtil.hash(password);
-        return this.userRepo
+        const created = await this.userRepo
             .create({ data: { ...rest, passwordHash }, select: userSelect })
             .catch(translateRepoError);
+        await this.cache.incr(STATS_CACHE_VERSION_KEY);
+        return created;
     }
 
-    async findAll(): Promise<UserResponse[]> {
-        return this.userRepo.findMany({ select: userSelect });
+    async findAll(page: PageQueryDto): Promise<UserResponse[]> {
+        return this.userRepo.findMany({
+            select: userSelect,
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take: page.limit,
+            skip: page.offset,
+        });
     }
 
     async findById(id: string): Promise<UserResponse | null> {
@@ -79,9 +92,11 @@ export class UsersService {
     }
 
     async remove(id: string): Promise<UserResponse> {
-        return this.userRepo
+        const deleted = await this.userRepo
             .delete({ where: { id }, select: userSelect })
             .catch(translateRepoError);
+        await this.cache.incr(STATS_CACHE_VERSION_KEY);
+        return deleted;
     }
 
     private assertMayUpdate(caller: AuthUser, id: string, dto: UpdateUserDto) {

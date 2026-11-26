@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { UserRole } from 'generated/prisma/enums';
 
 export class AuthResponseUserDto {
     @ApiProperty()
@@ -10,14 +11,14 @@ export class AuthResponseUserDto {
     @ApiProperty({ format: 'email' })
     email: string;
 
-    @ApiProperty()
-    role: string;
+    @ApiProperty({ enum: UserRole })
+    role: UserRole;
 }
 
 export class AuthResponseDto {
     @ApiProperty({ type: AuthResponseUserDto })
     user: AuthResponseUserDto;
 
-    @ApiProperty({ required: false })
-    accessToken?: string;
+    @ApiProperty()
+    accessToken: string;
 }
